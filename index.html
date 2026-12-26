@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Stall till</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#2b3fbf"><link rel="icon" href="icon-192.png">
+<style>
+body{margin:0}[hidden]{display:none!important}:root{color-scheme:light;padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}
+/* Layout: one phone column, order slips as notes, big thumb buttons at the bottom */
+:root{--bg:#eef1f8;--card:#fff;--fg:#17203a;--mute:#5d6782;--line:#d5dbea;--accent:#2b3fbf;--on:#fff;--note:#ffe88a;--notefg:#2a2405;--paid:#17714a;--bad:#b3261e;
+--head:'Space Grotesk',system-ui,sans-serif;--body:'Inter',system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10142a;--card:#1a2040;--fg:#eef0fa;--mute:#a3abca;--line:#323a63;--accent:#8c9bff;--on:#10142a;--note:#f2d65c;--notefg:#221d02;--paid:#63d29c;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10142a;--card:#1a2040;--fg:#eef0fa;--mute:#a3abca;--line:#323a63;--accent:#8c9bff;--on:#10142a;--note:#f2d65c;--notefg:#221d02;--paid:#63d29c;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 var(--body)}
+claude-header{--claude-background:var(--bg);--claude-color:var(--fg)}
+main{max-width:520px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px 110px}
+h1,h2,.money{font-family:var(--head);font-variant-numeric:tabular-nums}
+h1{font-size:26px;margin:0 0 12px}h2{font-size:17px;margin:22px 0 8px}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button.danger{color:var(--bad)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+input{min-height:44px;width:100%;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+nav button[aria-current="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--card);border-radius:10px;padding:10px 12px}.stat span{display:block;color:var(--mute);font-size:13px}.stat .money{font-size:22px;font-weight:700}
+.note{display:flex;gap:12px;align-items:flex-start;background:var(--note);color:var(--notefg);border-radius:4px 4px 16px 4px;padding:12px;margin-bottom:10px}
+.note.done{background:var(--card);color:var(--mute)}
+.note input{width:30px;min-height:30px;height:30px;flex:none;accent-color:var(--paid);margin:2px 0}
+.note button{flex:1;min-width:0;text-align:left;background:none;border:0;color:inherit;padding:0;overflow-wrap:anywhere}
+.note .top{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.note small{display:block;font-size:14px}
+.row{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+.row .name{flex:1;min-width:0;overflow-wrap:anywhere}.row .name small{display:block;color:var(--mute)}
+.row.on{outline:2px solid var(--accent)}
+.step{width:44px;padding:0;font-size:22px}.qty{min-width:26px;text-align:center;font-weight:700}
+.add{display:grid;grid-template-columns:1fr 92px;gap:8px}.add button{grid-column:1/-1}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.bar>div{max-width:488px;margin:0 auto;display:flex;gap:8px;align-items:center}
+.bar .primary{flex:1}.bar .money{font-size:24px;font-weight:700}
+.empty,.status{color:var(--mute)}.status{font-size:13px;margin-top:20px}
+.err{color:var(--bad);margin:6px 0 0}
+</style>
+</head><body>
+
+<main id="app"></main>
+<div class="bar" id="bar"></div>
+<script>
+const KEY='stall-till-v1';
+let S={menu:{},orders:{},dirty:{}};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.menu)S=s}catch(e){}
+let view='orders',draft=null,editItem=null,confirmDel=null,err='',sync='Connecting…',cols=null,flushing=false;
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>'₹'+(Math.round(n*100)/100).toLocaleString('en-IN');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const live=k=>Object.values(S[k]).filter(x=>!x.del);
+const sum=lines=>lines.reduce((t,l)=>t+l.price*l.qty,0);
+const local=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+function put(kind,item){item.u=Date.now();S[kind][item.id]=item;S.dirty[kind+'/'+item.id]=1;local();flush()}
+async function flush(){
+  if(!cols||flushing)return;flushing=true;
+  try{
+    let k;
+    while((k=Object.keys(S.dirty)[0])){
+      const [kind,id]=k.split('/'),it=S[kind][id],u=it.u;
+      await cols[kind].doc(id).set(JSON.parse(JSON.stringify(it)));
+      if(S[kind][id].u===u)delete S.dirty[k];
+      local();
+    }
+    status('Saved to your account');
+  }catch(e){status('Saved on this phone. Will retry when the connection is back.')}
+  flushing=false;
+}
+function status(t){sync=t;const el=document.getElementById('status');if(el)el.textContent=t}
+
+function render(){
+  const app=document.getElementById('app'),bar=document.getElementById('bar');
+  const menu=live('menu').sort((a,b)=>a.id<b.id?-1:1);
+  let h='',b='';
+  if(draft){
+    h=`<h1>${S.orders[draft.id]?'Edit list':'New customer'}</h1>
+    <input id="cust" aria-label="Customer name" placeholder="Name (optional)" value="${esc(draft.name)}">
+    <h2>What did they order?</h2>`;
+    const gone=draft.lines.filter(l=>!menu.some(m=>m.id===l.id));
+    const rows=menu.map(m=>draft.lines.find(l=>l.id===m.id)||{id:m.id,name:m.name,price:m.price,qty:0}).concat(gone);
+    h+=rows.map(l=>`<div class="row${l.qty?' on':''}"><div class="name">${esc(l.name)}<small>${money(l.price)}</small></div>
+      <button class="step" data-a="dec" data-id="${l.id}" aria-label="One less ${esc(l.name)}">−</button><span class="qty">${l.qty}</span>
+      <button class="step" data-a="inc" data-id="${l.id}" aria-label="One more ${esc(l.name)}">+</button></div>`).join('');
+    if(err)h+=`<p class="err">${esc(err)}</p>`;
+    if(S.orders[draft.id])h+=`<p><button class="danger" data-a="delorder">${confirmDel==='order'?'Tap again to delete':'Delete this list'}</button></p>`;
+    b=`<button data-a="cancel">Back</button><span class="money">${money(sum(draft.lines))}</span><button class="primary" data-a="save">Save list</button>`;
+  }else{
+    h=`<h1>My stall</h1><nav><button data-a="tab" data-id="orders" aria-current="${view==='orders'}">Customers</button><button data-a="tab" data-id="menu" aria-current="${view==='menu'}">Menu</button></nav>`;
+    if(view==='orders'){
+      const all=live('orders').sort((a,b)=>b.no-a.no),due=all.filter(o=>!o.paid),paid=all.filter(o=>o.paid);
+      const note=o=>`<div class="note${o.paid?' done':''}"><input type="checkbox" data-id="${o.id}" ${o.paid?'checked':''} aria-label="Paid by ${esc(o.name||'Customer '+o.no)}">
+        <button data-a="open" data-id="${o.id}"><span class="top"><span>${esc(o.name||'Customer '+o.no)}</span><span class="money">${money(sum(o.lines))}</span></span>
+        <small>${o.lines.map(l=>l.qty+' × '+esc(l.name)).join(', ')}</small></button></div>`;
+      h+=`<div class="stats"><div class="stat"><span>Still to collect</span><b class="money">${money(due.reduce((t,o)=>t+sum(o.lines),0))}</b></div>
+        <div class="stat"><span>Collected</span><b class="money">${money(paid.reduce((t,o)=>t+sum(o.lines),0))}</b></div></div>
+        <h2>Waiting to pay (${due.length})</h2>`+(due.map(note).join('')||'<p class="empty">No one is waiting to pay.</p>');
+      if(paid.length)h+=`<h2>Paid (${paid.length})</h2>`+paid.map(note).join('')+`<button class="danger" data-a="clear">${confirmDel==='clear'?'Tap again to clear paid lists':'Clear paid lists'}</button>`;
+      b=menu.length?'<button class="primary" data-a="new">+ New customer</button>':'<button class="primary" data-a="tab" data-id="menu">Add your menu first</button>';
+    }else{
+      const e=editItem&&S.menu[editItem];
+      h+=`<div class="add"><input id="iname" aria-label="Item name" placeholder="Item name" value="${e?esc(e.name):''}">
+        <input id="iprice" aria-label="Price in rupees" placeholder="₹ Price" inputmode="decimal" value="${e?e.price:''}">
+        <button class="primary" data-a="additem">${e?'Save change':'Add item'}</button></div>`;
+      if(err)h+=`<p class="err">${esc(err)}</p>`;
+      h+='<h2>Menu</h2>'+(menu.map(m=>`<div class="row"><div class="name">${esc(m.name)}<small>${money(m.price)}</small></div>
+        <button data-a="edititem" data-id="${m.id}">Edit</button><button class="danger" data-a="delitem" data-id="${m.id}">${confirmDel===m.id?'Sure?':'Remove'}</button></div>`).join('')||'<p class="empty">Add your first item and its price above.</p>');
+    }
+    h+=`<p class="status" id="status">${esc(sync)}</p>`;
+  }
+  app.innerHTML=h;bar.innerHTML=b?'<div>'+b+'</div>':'';bar.hidden=!b;
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-a]');if(!t)return;
+  const a=t.dataset.a,id=t.dataset.id;
+  const was=confirmDel;confirmDel=null;err='';
+  if(a==='tab'){view=id;editItem=null}
+  if(a==='new'){const no=Object.values(S.orders).reduce((m,o)=>Math.max(m,o.no||0),0)+1;draft={id:uid(),no,name:'',lines:[],paid:false};scrollTo(0,0)}
+  if(a==='open'){draft=JSON.parse(JSON.stringify(S.orders[id]));scrollTo(0,0)}
+  if(a==='inc'||a==='dec'){
+    let l=draft.lines.find(x=>x.id===id);
+    if(!l&&a==='inc'){const m=S.menu[id];l={id,name:m.name,price:m.price,qty:0};draft.lines.push(l)}
+    if(l){l.qty+=a==='inc'?1:-1;if(l.qty<=0)draft.lines.splice(draft.lines.indexOf(l),1)}
+  }
+  if(a==='cancel')draft=null;
+  if(a==='save'){
+    if(!draft.lines.length)err='Tap + on at least one item.';
+    else{
+      const old=S.orders[draft.id];
+      if(old&&JSON.stringify(old.lines)!==JSON.stringify(draft.lines))draft.paid=false;
+      put('orders',draft);draft=null;view='orders';scrollTo(0,0);
+    }
+  }
+  if(a==='delorder'){if(was==='order'){put('orders',{...S.orders[draft.id],del:true});draft=null}else confirmDel='order'}
+  if(a==='clear'){if(was==='clear')live('orders').filter(o=>o.paid).forEach(o=>put('orders',{...o,del:true}));else confirmDel='clear'}
+  if(a==='additem'){
+    const name=document.getElementById('iname').value.trim(),price=Number(document.getElementById('iprice').value.replace(/[₹,\s]/g,'')||NaN);
+    if(!name||!(price>=0)||!isFinite(price)){err='Enter an item name and a price in numbers.';t.insertAdjacentHTML('afterend',`<p class="err" style="grid-column:1/-1">${err}</p>`);return}
+    put('menu',{id:editItem||uid(),name,price});editItem=null;
+  }
+  if(a==='edititem'){editItem=id;scrollTo(0,0)}
+  if(a==='delitem'){if(was===id){put('menu',{...S.menu[id],del:true});if(editItem===id)editItem=null}else confirmDel=id}
+  render();
+});
+document.addEventListener('input',e=>{if(e.target.id==='cust')draft.name=e.target.value});
+document.addEventListener('change',e=>{
+  if(e.target.type!=='checkbox')return;
+  put('orders',{...S.orders[e.target.dataset.id],paid:e.target.checked});render();
+});
+render();
+
+(async()=>{
+  try{
+    const [db,user]=await Promise.all([window.claude?.use('db'),window.claude?.use('user')]);
+    const me=db&&user&&await user.id();
+    if(!me)return status('Saved on this phone only');
+    cols={menu:db.collection('data/users/'+me+'/lists/menu'),orders:db.collection('data/users/'+me+'/lists/orders')};
+    for(const kind of ['menu','orders'])cols[kind].onSnapshot(q=>{
+      let changed=false;
+      q.docs.forEach(d=>{
+        const r={...d.data()},mine=S[kind][d.id];
+        if(!S.dirty[kind+'/'+d.id]&&(!mine||r.u>mine.u)){S[kind][d.id]=JSON.parse(JSON.stringify(r));changed=true}
+      });
+      if(changed){local();const typing=document.activeElement?.matches('input:not([type=checkbox])');if(!typing)render()}
+      if(!Object.keys(S.dirty).length)status('Saved to your account');
+    },()=>status('Saved on this phone'));
+    flush();
+    setInterval(flush,15000);addEventListener('online',flush);
+  }catch(e){status('Saved on this phone only')}
+})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body></html>
